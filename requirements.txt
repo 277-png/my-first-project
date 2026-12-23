@@ -1,0 +1,9 @@
+# 核心依赖（Python 3.10 ~ 3.12）
+ultralytics>=8.3.0
+opencv-python>=4.9.0
+numpy>=1.26
+pillow>=10.0
+matplotlib>=3.8
+
+# Web 演示界面（可选）
+streamlit>=1.36

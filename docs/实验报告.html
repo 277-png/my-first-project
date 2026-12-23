@@ -1,0 +1,667 @@
+<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'><title>实验报告</title><style>
+body{max-width:900px;margin:32px auto;padding:0 22px;font-family:"Microsoft YaHei",
+"PingFang SC",system-ui,sans-serif;line-height:1.75;color:#1f2328;background:#fff}
+h1{font-size:28px;border-bottom:3px solid #2E86DE;padding-bottom:10px;margin-top:36px}
+h2{font-size:22px;margin-top:32px;border-left:5px solid #2E86DE;padding-left:10px}
+h3{font-size:18px;margin-top:24px;color:#0b3d6b}
+table{border-collapse:collapse;width:100%;margin:16px 0;font-size:14px}
+th,td{border:1px solid #d0d7de;padding:7px 10px;text-align:left}
+th{background:#f2f6fa;font-weight:600}
+tr:nth-child(even) td{background:#fafbfc}
+code{background:#f3f4f6;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:13px}
+pre{background:#0d1117;color:#e6edf3;padding:14px 16px;border-radius:8px;overflow-x:auto}
+pre code{background:none;color:inherit;padding:0}
+img{max-width:100%;border:1px solid #e1e4e8;border-radius:6px;margin:10px 0}
+blockquote{border-left:4px solid #d0d7de;color:#57606a;margin:12px 0;padding:2px 16px}
+@media print{body{max-width:none;margin:0}h2{page-break-after:avoid}img,table{page-break-inside:avoid}}
+</style></head><body><h1 id="ultralytics-yolo">基于 Ultralytics YOLO 的多车道车流统计系统 —— 实验报告</h1>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>课程</td>
+<td>计算机视觉</td>
+</tr>
+<tr>
+<td>选题方向</td>
+<td>目标检测（车辆检测与跟踪）</td>
+</tr>
+<tr>
+<td>开源项目</td>
+<td><a href="https://github.com/ultralytics/ultralytics">Ultralytics YOLO</a>（AGPL-3.0）</td>
+</tr>
+<tr>
+<td>扩展成果</td>
+<td>多断面 / 多车道车流统计系统（本项目仓库）</td>
+</tr>
+<tr>
+<td>开发环境</td>
+<td>Windows 11 + Python 3.12.8 + PyTorch 2.16.0(CPU) + Ultralytics 8.4.254</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1">1. 实验背景与目标</h2>
+<h3 id="11">1.1 背景</h3>
+<p>交通流量统计是智能交通系统（ITS）的基础数据来源。传统方案依赖地感线圈、雷达等硬件，部署成本高；
+基于视频的方案只需一路摄像头画面，即可完成"有多少车、什么车、往哪走、开多快"的分析。</p>
+<h3 id="12">1.2 目标</h3>
+<ol>
+<li>复现一个计算机视觉开源项目：完成文档阅读、环境配置、示例运行；</li>
+<li>在<strong>不改动原项目源码</strong>的前提下，于其上层实现具备实际业务价值的小型应用：
+   <strong>多车道车流统计系统</strong>；</li>
+<li>通过对比实验量化分析关键参数对统计结果的影响。</li>
+</ol>
+<h3 id="13">1.3 选题理由</h3>
+<ul>
+<li><strong>任务成熟</strong>：YOLO11 在 COCO 上对 car / motorcycle / bus / truck 已有很好的检测效果（mAP 50-95 约 39.5%，n 模型）；</li>
+<li><strong>能力匹配</strong>：Ultralytics 提供 <code>model.track()</code> 接口与 ByteTrack 跟踪器，可直接拿到跨帧稳定的轨迹 ID，
+  这是"过线计数"的前提；</li>
+<li><strong>工程友好</strong>：单一 pip 依赖即可运行，CPU 也能达到实时，便于在普通笔记本上完成全部实验。</li>
+</ul>
+<hr />
+<h2 id="2">2. 开源项目理解与环境配置</h2>
+<h3 id="21">2.1 项目结构</h3>
+<p>Ultralytics 8.4.254 的核心目录（安装于虚拟环境 <code>site-packages/ultralytics</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>目录 / 文件</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>engine/model.py</code></td>
+<td><code>YOLO</code> 门面类，统一 <code>predict / track / train / val / export</code></td>
+</tr>
+<tr>
+<td><code>engine/predictor.py</code></td>
+<td><code>BasePredictor</code> / <code>DetectionPredictor</code>，负责前处理、推理、后处理、结果缓存</td>
+</tr>
+<tr>
+<td><code>engine/results.py</code></td>
+<td><code>Results</code> / <code>Boxes</code>，对外暴露 <code>xyxy / cls / conf / id</code> 等张量</td>
+</tr>
+<tr>
+<td><code>trackers/byte_tracker.py</code></td>
+<td>ByteTrack 实现（卡尔曼滤波 + 两阶段匹配）</td>
+</tr>
+<tr>
+<td><code>cfg/trackers/bytetrack.yaml</code></td>
+<td>跟踪器参数（<code>track_high_thresh</code>、<code>track_buffer</code> 等）</td>
+</tr>
+<tr>
+<td><code>models/yolo11/</code></td>
+<td>YOLO11 网络结构定义</td>
+</tr>
+<tr>
+<td><code>solutions/object_counter.py</code></td>
+<td>官方示例：基于多边形 / 线段区域的目标计数</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22">2.2 环境配置过程</h3>
+<pre><code class="language-bash">python -m venv .venv                       # 使用 Python 3.12.8
+.venv\Scripts\activate
+pip install ultralytics opencv-python matplotlib -i https://pypi.tuna.tsinghua.edu.cn/simple
+</code></pre>
+<p>最终环境：</p>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Python</td>
+<td>3.12.8</td>
+</tr>
+<tr>
+<td>torch</td>
+<td>2.16.0+cpu</td>
+</tr>
+<tr>
+<td>ultralytics</td>
+<td>8.4.254</td>
+</tr>
+<tr>
+<td>opencv-python</td>
+<td>5.1.0</td>
+</tr>
+<tr>
+<td>matplotlib</td>
+<td>3.11.2</td>
+</tr>
+<tr>
+<td>硬件</td>
+<td>Intel Core Ultra 5 125H（18 线程），<strong>无独立显卡</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>踩坑记录</strong></p>
+<ol>
+<li>本机默认 Python 为 3.14，PyTorch 尚无对应轮子，故改用 3.12 创建虚拟环境；</li>
+<li><code>matplotlib</code> 未随 ultralytics 自动安装，需手动补装；</li>
+<li>首次运行 <code>model.track()</code> 时 Ultralytics 会联网补装 <code>lap</code>（匈牙利匹配），离线环境需提前安装；</li>
+<li>HuggingFace 官方域名不可达，改用 <code>hf-mirror.com</code> 镜像下载权重与演示视频。</li>
+</ol>
+<h3 id="23">2.3 原始示例复现</h3>
+<pre><code class="language-bash">yolo predict model=weights/yolo11n.pt source=assets/cartraffic03.mp4 classes=2,3,5,7
+</code></pre>
+<p>复现结果：检测框与置信度正常输出，CPU 下 640 分辨率约 20 FPS（纯推理、无跟踪与绘制）。
+随后验证 <code>model.track(..., tracker="bytetrack.yaml", persist=True)</code> 可稳定输出 <code>boxes.id</code>，
+证明"轨迹 ID"可用于去重计数。</p>
+<hr />
+<h2 id="3">3. 系统设计</h2>
+<h3 id="31">3.1 与原项目的边界</h3>
+<p>Ultralytics 官方 <code>solutions.ObjectCounter</code> 已能对<strong>单个</strong>线段 / 多边形区域做进出计数，但不满足本任务需求：</p>
+<table>
+<thead>
+<tr>
+<th>需求</th>
+<th>官方 <code>ObjectCounter</code></th>
+<th>本系统</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多断面同时统计</td>
+<td>单区域</td>
+<td>✅ 多区域，各自独立计数与方向判定</td>
+</tr>
+<tr>
+<td>车道级统计</td>
+<td>不支持</td>
+<td>✅ 计数线可按键定边界切成多条车道</td>
+</tr>
+<tr>
+<td>车速</td>
+<td>不支持</td>
+<td>✅ 像素位移 + 标定换算</td>
+</tr>
+<tr>
+<td>结构化报表</td>
+<td>画框显示计数</td>
+<td>✅ CSV / JSON / 图表</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td>依赖 shapely 几何库</td>
+<td>✅ 纯叉积几何，无额外依赖</td>
+</tr>
+</tbody>
+</table>
+<p>因此本项目<strong>未修改 ultralytics 源码</strong>，而是在其 API 之上重新实现了计数与统计层。</p>
+<h3 id="32">3.2 总体流程</h3>
+<pre><code>视频帧 ──► YOLO11 推理 ──► ByteTrack 跟踪(ID) ──► 目标锚点(框底边中点)
+                                                     │
+                    ┌────────────────────────────────┘
+                    ▼
+        多区域越线判定（叉积 + 侧别状态机）
+                    │
+        ┌───────────┼────────────┬──────────────┐
+        ▼           ▼            ▼              ▼
+   车道归属      方向判定      车速估计      误计抑制
+        └───────────┴────────────┴──────────────┘
+                    ▼
+        可视化(HUD/计数线) + 报表(CSV/JSON/图表)
+</code></pre>
+<h3 id="33">3.3 越线计数算法</h3>
+<p><strong>（1）锚点选择</strong>：取检测框<strong>底边中点</strong> <code>(cx, y2)</code> 作为地面接触点。相比框中心，它更接近车辆与路面的接触位置，
+在俯拍 / 斜拍场景中透视误差更小。</p>
+<p><strong>（2）侧别判定</strong>：设计数线两端点 <code>P1、P2</code>，目标点 <code>P</code>，叉积</p>
+<pre><code>s = (P2x - P1x)(Py - P1y) - (P2y - P1y)(Px - P1x)
+</code></pre>
+<p><code>s &gt; 0 / s &lt; 0</code> 分别表示目标位于计数线两侧，<code>s</code> 的绝对值正比于点到线的垂直距离。</p>
+<p><strong>（3）状态机与缓冲</strong>：每条轨迹维护"确认侧别"。只有当 <code>|s| &gt; margin</code>（默认 3 px）时才更新侧别，
+避免车辆骑线抖动导致反复翻转；侧别符号改变即记一次穿越。每条轨迹对每个方向<strong>只计一次</strong>。</p>
+<p><strong>（4）车道归属</strong>：将穿越点投影到计数线得到归一化参数</p>
+<pre><code>t = ((Px - P1x)(P2x - P1x) + (Py - P1y)(P2y - P1y)) / |P2 - P1|²
+</code></pre>
+<p>再用 <code>t</code> 与预先标定好的边界 <code>[t0=0, t1, ..., tn=1]</code> 做二分查找，得到车道号。
+边界由画面上真实车道线的像素坐标反算而来，因此车道划分与实际车道对齐，而不是简单等分。</p>
+<p><strong>（5）多区域</strong>：每个区域构造一个独立的 <code>LineCounter</code>，各自维护轨迹状态表与计数器，
+<code>MultiCounter</code> 负责把同一帧的检测结果分发给所有区域，互不干扰。</p>
+<h3 id="34">3.4 误计抑制</h3>
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>line_margin</code></td>
+<td>线上缓冲区，抑制骑线抖动</td>
+</tr>
+<tr>
+<td><code>min_track_hits</code></td>
+<td>轨迹累计出现帧数 &lt; 3 不计数，过滤瞬时误检</td>
+</tr>
+<tr>
+<td>单次计数</td>
+<td>每条轨迹每方向只计一次，避免来回抖动重复计数</td>
+</tr>
+<tr>
+<td>位移一致性校验</td>
+<td>越线时校验最近 6 帧位移方向与越线方向是否同向，过滤 ID 切换造成的假穿越（本实验中该机制消除了左幅 2 次方向误判）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="35">3.5 车速估计</h3>
+<pre><code>v = (窗口首尾位移像素 / px_per_meter) / (窗口时间差) × 3.6   [km/h]
+</code></pre>
+<ul>
+<li>滑动窗口 12 帧，取中短期平均，抑制检测框抖动；</li>
+<li><code>px_per_meter</code> 由<strong>车道宽度标定</strong>得到：先用霍夫变换（<code>scripts/detect_lanes.py</code>）测出该断面处车道线的像素间距，
+  再除以真实车道宽度（3.5–3.6 m）；</li>
+<li>由于透视，不同断面像素/米不同，因此该参数<strong>按区域独立配置</strong>（本实验右幅 48 px/m、左幅 57 px/m）。</li>
+</ul>
+<h3 id="36">3.6 可视化与报表</h3>
+<ul>
+<li>视频层：分段着色的计数线 + 车道实时计数、跟踪框与 ID、车型、瞬时车速、轨迹尾迹、
+  半透明中文 HUD（Pillow 渲染，避免 OpenCV 不支持中文）；</li>
+<li>数据层：过车事件 CSV、逐帧时序 CSV、汇总 JSON、四联统计图（累计流量 / 车型分布 / 分车道双向流量 / 车速分布）；</li>
+<li>复现层：<code>run_config.json</code> 完整留档本次运行参数。</li>
+</ul>
+<hr />
+<h2 id="4">4. 系统实现与运行</h2>
+<h3 id="41">4.1 代码结构</h3>
+<pre><code>app/counter.py   245 行  计数核心（VirtualLine / TrackState / LineCounter / MultiCounter）
+app/cli.py       265 行  主流程与命令行
+app/render.py    145 行  可视化（计数线、目标框、中文 HUD）
+app/report.py    150 行  CSV / JSON / 图表输出
+app/config.py     95 行  配置数据类（RunConfig / ZoneConfig）
+</code></pre>
+<p>关键片段（叉积 + 状态机，<code>app/counter.py</code>）：</p>
+<pre><code class="language-python">side_raw = self.line.cross(p)
+if abs(side_raw) &lt; self.margin:
+    continue                      # 缓冲区，暂不更新侧别
+side = 1 if side_raw &gt; 0 else -1
+if st.side == 0:
+    st.side = side
+    continue
+if side == st.side:
+    continue
+
+prev_side, st.side = st.side, side
+if st.hits &lt; self.min_hits or not self.line.covers(p):
+    continue
+if prev_side in st.counted:
+    continue
+if not self._motion_consistent(st, side):
+    continue                      # 位移方向与越线方向矛盾，丢弃
+</code></pre>
+<h3 id="42">4.2 运行方式</h3>
+<pre><code class="language-bash"># 多断面配置运行（本报告的实验条件）
+python -m app.cli --config configs/demo_highway.json
+</code></pre>
+<p>配置摘要（<code>configs/demo_highway.json</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>计数线</th>
+<th>车道边界(px)</th>
+<th>px/m</th>
+<th>方向</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>右幅·驶离</td>
+<td>(753,520)→(1272,520)</td>
+<td>753 / 932 / 1097 / 1272</td>
+<td>48</td>
+<td>驶离</td>
+</tr>
+<tr>
+<td>左幅·驶近</td>
+<td>(58,520)→(468,520)</td>
+<td>58 / 258 / 468</td>
+<td>57</td>
+<td>驶近</td>
+</tr>
+</tbody>
+</table>
+<h3 id="43">4.3 运行结果</h3>
+<p><img alt="运行画面" src="images/demo_frame.jpg" /></p>
+<ul>
+<li>画面中部彩色线段为两个区域的计数线，标注 <code>L1:x</code> 为该车道累计车数；</li>
+<li>每个目标显示 <code>#ID 车型 车速</code>；左上角 HUD 实时汇总；</li>
+<li>全程 1060 帧（42.4 s）处理耗时约 93 s，吞吐 11.4 FPS（CPU）。</li>
+</ul>
+<p><img alt="统计看板" src="images/dashboard.png" /></p>
+<p><img alt="交通密度" src="images/density.png" /></p>
+<hr />
+<h2 id="5">5. 实验与分析</h2>
+<h3 id="51">5.1 实验设置</h3>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>设置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据</td>
+<td><code>cartraffic03.mp4</code>：高速公路天桥俯拍，1280×720，25 fps，1060 帧（42.4 s）</td>
+</tr>
+<tr>
+<td>模型</td>
+<td>YOLO11n（5.6 MB，COCO 预训练），imgsz=640，conf=0.25，IoU=0.5</td>
+</tr>
+<tr>
+<td>跟踪器</td>
+<td>ByteTrack（<code>bytetrack.yaml</code>）</td>
+</tr>
+<tr>
+<td>统计口径</td>
+<td>过线即计，每轨迹每方向计一次</td>
+</tr>
+<tr>
+<td>指标</td>
+<td>总量、分区域 / 分方向 / 分车道 / 分车型流量、车速分布、吞吐</td>
+</tr>
+</tbody>
+</table>
+<h3 id="52">5.2 主实验结果</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>总过车数</td>
+<td><strong>65 辆</strong></td>
+</tr>
+<tr>
+<td>右幅（驶离）</td>
+<td>35 辆（L1 11 / L2 17 / L3 7）</td>
+</tr>
+<tr>
+<td>左幅（驶近）</td>
+<td>30 辆（L1 16 / L2 14）</td>
+</tr>
+<tr>
+<td>车型分布</td>
+<td>小汽车 55 辆，卡车 10 辆</td>
+</tr>
+<tr>
+<td>平均车速</td>
+<td>27.2 km/h（P85 40.1，最高 44.5）</td>
+</tr>
+<tr>
+<td>右幅车速</td>
+<td>均值 34.0 km/h（14.2–44.5）</td>
+</tr>
+<tr>
+<td>左幅车速</td>
+<td>均值 19.2 km/h（6.2–23.8）</td>
+</tr>
+<tr>
+<td>超速（&gt;90 km/h）</td>
+<td>0 辆</td>
+</tr>
+<tr>
+<td>同屏车辆</td>
+<td>均值 10.7，峰值 16</td>
+</tr>
+<tr>
+<td>折算流量</td>
+<td>右幅 49.5 辆/分，左幅 42.5 辆/分</td>
+</tr>
+</tbody>
+</table>
+<p>单车道的时变曲线（每 5 s 统计）显示右幅在 5–10 s 出现一次小高峰（10 辆/5 s），
+与画面中车队集中通过的现象一致。</p>
+<h3 id="53">5.3 对比实验</h3>
+<p>见 <a href="experiments.md">experiments.md</a>，摘要如下（同一视频、同一计数线）：</p>
+<table>
+<thead>
+<tr>
+<th>实验</th>
+<th>模型</th>
+<th>conf</th>
+<th>imgsz</th>
+<th>断面 y</th>
+<th>总数</th>
+<th>右幅</th>
+<th>左幅</th>
+<th>均速(km/h)</th>
+<th>吞吐(FPS)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>baseline</td>
+<td>YOLO11n</td>
+<td>0.25</td>
+<td>640</td>
+<td>520</td>
+<td>65</td>
+<td>35</td>
+<td>30</td>
+<td>27.19</td>
+<td>14.36</td>
+</tr>
+<tr>
+<td>conf0.45</td>
+<td>YOLO11n</td>
+<td>0.45</td>
+<td>640</td>
+<td>520</td>
+<td>65</td>
+<td>34</td>
+<td>31</td>
+<td>26.86</td>
+<td>13.99</td>
+</tr>
+<tr>
+<td>imgsz480</td>
+<td>YOLO11n</td>
+<td>0.25</td>
+<td>480</td>
+<td>520</td>
+<td>67</td>
+<td>35</td>
+<td>32</td>
+<td>26.67</td>
+<td>16.79</td>
+</tr>
+<tr>
+<td>yolo11s</td>
+<td>YOLO11s</td>
+<td>0.25</td>
+<td>640</td>
+<td>520</td>
+<td>66</td>
+<td>34</td>
+<td>32</td>
+<td>26.54</td>
+<td>8.22</td>
+</tr>
+<tr>
+<td>line_y420</td>
+<td>YOLO11n</td>
+<td>0.25</td>
+<td>640</td>
+<td>420</td>
+<td>72</td>
+<td>35</td>
+<td>37</td>
+<td>15.09</td>
+<td>13.89</td>
+</tr>
+<tr>
+<td>line_y300</td>
+<td>YOLO11n</td>
+<td>0.25</td>
+<td>640</td>
+<td>300</td>
+<td>45</td>
+<td>23</td>
+<td>22</td>
+<td>5.54</td>
+<td>13.21</td>
+</tr>
+</tbody>
+</table>
+<p><strong>分析</strong></p>
+<ol>
+<li><strong>置信度阈值鲁棒</strong>：conf 从 0.25 提到 0.45，总数不变（65），说明该场景下车辆置信度普遍较高，
+   计数结果对阈值不敏感；</li>
+<li><strong>分辨率权衡</strong>：imgsz 480 反而多计 2 辆（67），且吞吐提升 17%；降低分辨率使远处小目标漏检减少的收益
+   与精度损失基本抵消，实际部署可在 480 与 640 间按算力取舍；</li>
+<li><strong>模型容量</strong>：YOLO11s 与 YOLO11n 计数仅差 1 辆，但吞吐下降 42%（8.22 FPS），
+   说明该任务瓶颈在跟踪与遮挡，而非检测精度，<strong>小模型性价比更高</strong>；</li>
+<li><strong>断面位置影响显著</strong>：右幅在 y=420 与 y=520 均为 35 辆，一致性极好；
+   左幅由 y=420 的 37 辆降到 y=520 的 30 辆，原因是左幅车辆驶近镜头时会从画面左下角驶出，
+   尚未经过更低处的断面；y=300 断面总数骤降至 45，主要因为远处目标尺寸小、相互遮挡，
+   跟踪 ID 频繁新建，未能形成"跨线"轨迹。<strong>结论：计数断面应选在目标尺度较大、遮挡较少、
+   且所有车道都完整可见的位置。</strong></li>
+</ol>
+<h3 id="54">5.4 性能分析</h3>
+<ul>
+<li>端到端（解码 + 推理 + 跟踪 + 绘制 + 编码）约 11–14 FPS（1280×720，CPU，18 线程）；</li>
+<li>其中纯检测约 20 FPS，跟踪与 PIL 中文绘制约消耗 30% 时间；</li>
+<li>若关闭视频编码（<code>save_video=false</code>）或使用 <code>--stride 2</code> 抽帧，吞吐可提升约 1 倍；</li>
+<li>显存/内存占用 &lt; 1.5 GB，可在普通笔记本长时间运行。</li>
+</ul>
+<h3 id="55">5.5 误差分析</h3>
+<table>
+<thead>
+<tr>
+<th>误差来源</th>
+<th>表现</th>
+<th>缓解措施</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>遮挡 / 并线</td>
+<td>相邻车辆框合并，漏计</td>
+<td>提高 imgsz、降低 conf；断面选在车辆分散处</td>
+</tr>
+<tr>
+<td>ID 切换</td>
+<td>同一车辆被分配新 ID，重复计数</td>
+<td>位移一致性校验、min_track_hits</td>
+</tr>
+<tr>
+<td>画面边界</td>
+<td>车辆从画面侧边驶出，未经过断面</td>
+<td>断面位置选择（见 5.3 第 4 点）</td>
+</tr>
+<tr>
+<td>骑线抖动</td>
+<td>车辆停在线上反复穿越</td>
+<td><code>line_margin</code> 缓冲 + 单次计数</td>
+</tr>
+<tr>
+<td>透视标定</td>
+<td>单一 px/m 无法覆盖纵深，车速有系统偏差</td>
+<td>按断面独立标定；必要时做逆透视变换</td>
+</tr>
+</tbody>
+</table>
+<p>实测中左幅仍存在 1 次方向误判（30 辆中 1 辆被记为"驶离"），误判率约 3%，
+主要来自遮挡后 ID 重新关联，是本系统后续可优化点。</p>
+<hr />
+<h2 id="6">6. 结论与展望</h2>
+<h3 id="61">6.1 结论</h3>
+<ol>
+<li>成功复现 Ultralytics YOLO 的检测与跟踪能力，并在其上实现了完整的多断面车流统计系统；</li>
+<li>系统在 42.4 s、双向多车道的真实道路视频上稳定输出 65 辆的总流量，
+   分车道、分车型、分方向统计结果与画面观察一致；</li>
+<li>对比实验表明：计数结果对置信度阈值、模型规模不敏感，而对<strong>计数断面位置</strong>敏感，
+   断面选择应保证目标尺度与可见性；</li>
+<li>整套系统纯 CPU 可实时运行，具备落地的工程形态（配置化、可复现、结构化输出）。</li>
+</ol>
+<h3 id="62">6.2 展望</h3>
+<ul>
+<li>引入逆透视变换（IPM）或单应性标定，提升车速精度；</li>
+<li>支持多边形区域与多线段组合，实现路口转向流量矩阵；</li>
+<li>引入 ReID 特征增强跨遮挡关联，降低 ID 切换带来的重复计数；</li>
+<li>接入 RTSP 流，做成在线看板。</li>
+</ul>
+<hr />
+<h2 id="7">7. 参考资料</h2>
+<ol>
+<li>Ultralytics YOLO 官方文档：<a href="https://docs.ultralytics.com/">https://docs.ultralytics.com/</a></li>
+<li>Ultralytics 源码仓库：<a href="https://github.com/ultralytics/ultralytics">https://github.com/ultralytics/ultralytics</a></li>
+<li>ByteTrack 论文：Zhang Y. et al. <em>ByteTrack: Multi-Object Tracking by Associating Every Detection Box</em>, ECCV 2022</li>
+<li>YOLO11 模型说明：<a href="https://docs.ultralytics.com/models/yolo11/">https://docs.ultralytics.com/models/yolo11/</a></li>
+<li>演示视频数据集：<a href="https://huggingface.co/datasets/parsafaramarzi/Small-Crowd-and-Traffic-Video-Footages">https://huggingface.co/datasets/parsafaramarzi/Small-Crowd-and-Traffic-Video-Footages</a></li>
+</ol>
+<hr />
+<h2 id="aeventscsv">附录 A：输出字段说明（<code>events.csv</code>）</h2>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frame</code> / <code>time_sec</code></td>
+<td>触发越线的帧号 / 时间（秒）</td>
+</tr>
+<tr>
+<td><code>zone</code></td>
+<td>所属计数区域</td>
+</tr>
+<tr>
+<td><code>track_id</code></td>
+<td>跟踪 ID</td>
+</tr>
+<tr>
+<td><code>class_id</code></td>
+<td>车型（小汽车 / 卡车 / 公交车 / 摩托车）</td>
+</tr>
+<tr>
+<td><code>lane</code></td>
+<td>车道号</td>
+</tr>
+<tr>
+<td><code>direction</code> / <code>direction_name</code></td>
+<td>方向（+1 驶近 / -1 驶离）</td>
+</tr>
+<tr>
+<td><code>speed_kmh</code></td>
+<td>越线瞬间车速</td>
+</tr>
+<tr>
+<td><code>anchor_x</code> / <code>anchor_y</code></td>
+<td>越线时的地面接触点坐标</td>
+</tr>
+</tbody>
+</table>
+<h2 id="b">附录 B：复现命令</h2>
+<pre><code class="language-bash"># 1. 环境
+python -m venv .venv &amp;&amp; .venv\Scripts\activate
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 2. 素材
+python scripts/prepare_demo.py --download
+
+# 3. 运行
+python -m app.cli --config configs/demo_highway.json
+
+# 4. 对比实验
+python scripts/run_experiments.py
+</code></pre></body></html>

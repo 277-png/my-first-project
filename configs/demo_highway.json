@@ -1,0 +1,28 @@
+{
+  "source": "assets/cartraffic03.mp4",
+  "model": "weights/yolo11n.pt",
+  "out_dir": "outputs/demo_highway",
+  "speed_limit_kmh": 90,
+  "conf": 0.25,
+  "imgsz": 640,
+  "device": "cpu",
+  "stride": 1,
+  "zones": [
+    {
+      "name": "右幅·驶离",
+      "line": [753, 520, 1272, 520],
+      "bounds_x": [753, 932, 1097, 1272],
+      "px_per_meter": 48.0,
+      "speed_scale": 1.0,
+      "dir_names": ["驶近", "驶离"]
+    },
+    {
+      "name": "左幅·驶近",
+      "line": [58, 520, 468, 520],
+      "bounds_x": [58, 258, 468],
+      "px_per_meter": 57.0,
+      "speed_scale": 1.0,
+      "dir_names": ["驶近", "驶离"]
+    }
+  ]
+}

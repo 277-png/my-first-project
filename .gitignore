@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# 模型权重（体积较大，按 README 说明下载）
+weights/*.pt
+weights/*.onnx
+weights/*.engine
+
+# 运行产物
+outputs/*
+!outputs/.gitkeep
+
+# 原始素材（体积较大）
+assets/*.mp4
+assets/*.avi
+assets/*.mov
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
