@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+import base64
+import mimetypes
+import re
 import sys
 from pathlib import Path
 
@@ -29,11 +32,28 @@ blockquote{border-left:4px solid #d0d7de;color:#57606a;margin:12px 0;padding:2px
 """
 
 
+def embed_images(html: str, base_dir: Path) -> str:
+    """把本地图片转成 base64 内嵌，生成的 HTML 可独立分发（不会出现破图）。"""
+    def repl(m: re.Match) -> str:
+        src = m.group(1)
+        if src.startswith(("http://", "https://", "data:")):
+            return m.group(0)
+        p = (base_dir / src).resolve()
+        if not p.exists():
+            return m.group(0)
+        mime = mimetypes.guess_type(p.name)[0] or "image/png"
+        data = base64.b64encode(p.read_bytes()).decode()
+        return f'src="data:{mime};base64,{data}"'
+
+    return re.sub(r'src="([^"]+)"', repl, html)
+
+
 def convert(src: Path) -> Path:
     html_body = markdown.markdown(
         src.read_text(encoding="utf-8"),
         extensions=["tables", "fenced_code", "toc", "sane_lists"],
     )
+    html_body = embed_images(html_body, src.parent)
     out = src.with_suffix(".html")
     out.write_text(
         f"<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
