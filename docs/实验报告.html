@@ -276,11 +276,12 @@ pip install ultralytics opencv-python matplotlib -i https://pypi.tuna.tsinghua.e
 <hr />
 <h2 id="4">4. 系统实现与运行</h2>
 <h3 id="41">4.1 代码结构</h3>
-<pre><code>app/counter.py   245 行  计数核心（VirtualLine / TrackState / LineCounter / MultiCounter）
-app/cli.py       265 行  主流程与命令行
-app/render.py    145 行  可视化（计数线、目标框、中文 HUD）
-app/report.py    150 行  CSV / JSON / 图表输出
-app/config.py     95 行  配置数据类（RunConfig / ZoneConfig）
+<pre><code>app/counter.py   239 行  计数核心（VirtualLine / TrackState / LineCounter / MultiCounter）
+app/cli.py       246 行  主流程与命令行
+app/render.py     95 行  可视化（计数线、目标框、中文 HUD）
+app/report.py    132 行  CSV / JSON / 图表输出
+app/config.py     62 行  配置数据类（RunConfig / ZoneConfig）
+scripts/         235 行  素材准备、车道标定、对比实验、报告转换
 </code></pre>
 <p>关键片段（叉积 + 状态机，<code>app/counter.py</code>）：</p>
 <pre><code class="language-python">side_raw = self.line.cross(p)
